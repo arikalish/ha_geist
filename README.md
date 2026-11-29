@@ -106,10 +106,11 @@ Pull requests and pushes to `main` run the Python tests in GitHub Actions and
 build an integration ZIP available in the workflow artifacts. Existing workflows
 also check lint, formatting, and Home Assistant/HACS metadata.
 
-Each PR merged into `main` queues a patch release, unless its title contains
-`[skip release]` (case-insensitive). Add release-note bullets under **Unreleased**
-below as part of each PR. The release workflow bumps the manifest version, moves
-those notes under the new version heading, and commits and tags the changes.
+Each PR merged into `main` queues a patch release, unless its PR title or merge
+commit header contains `[skip release]` (case-insensitive). Add release-note
+bullets under **Unreleased** below as part of each PR. The release workflow bumps
+the manifest version, moves those notes under the new version heading, and commits
+and tags the changes.
 It then tests, packages, and publishes a stable GitHub Release containing the ZIP,
 the README notes, and GitHub's generated notes. An empty Unreleased section
 produces an explicit "No changelog entries were provided" note.
@@ -125,6 +126,7 @@ protection must allow the GitHub Actions token.
 ### Unreleased
 
 - Resolve repository-wide lint errors and harden XML parsing against entities.
+- Honor `[skip release]` in merge commit headers as well as PR titles.
 
 ### 0.1.4
 
