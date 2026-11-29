@@ -131,6 +131,10 @@ protection must allow the GitHub Actions token.
 
 ### Unreleased
 
+### 0.1.6
+
+- No changelog entries were provided.
+
 ### 0.1.5
 
 - Resolve repository-wide lint errors and harden XML parsing against entities.
