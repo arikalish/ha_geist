@@ -196,31 +196,10 @@ class GeistJsonApiClient:
                     "Unable to retrieve device system metadata: %s", exception
                 )
 
-        if self._system_info is not None:
-            model = self._system_info.get("model")
-            serial = self._system_info.get("serialNumber")
-            if isinstance(model, str) and model:
-                matches = [device for device in parsed.devices if device.model == model]
-                if len(matches) == 1:
-                    if isinstance(serial, str) and serial.strip().lower() not in {
-                        "",
-                        "unset",
-                    }:
-                        matches[0].serial_number = serial.strip()
-                    elif serial is None or isinstance(serial, str):
-                        matches[0].serial_number = matches[0].id
-                    for device in parsed.devices:
-                        if device is not matches[0]:
-                            device.via_device_id = matches[0].id
-                            device.name = f"{matches[0].name} {device.name}"
-                elif system_info_loaded:
-                    LOGGER.warning(
-                        "Cannot match controller metadata to exactly one device with "
-                        "model %s",
-                        model,
-                    )
+        self._apply_system_metadata(parsed, system_info_loaded=system_info_loaded)
         LOGGER.debug(
-            "Parsed JSON device data: server_host=%s, server_name=%s, devices=%d, measurements=%d, relays=%d",
+            "Parsed JSON device data: server_host=%s, server_name=%s, devices=%d, "
+            "measurements=%d, relays=%d",
             urlsplit(self._base_url).hostname,
             self._server_name(),
             len(parsed.devices),
@@ -228,6 +207,35 @@ class GeistJsonApiClient:
             sum(len(device.relays) for device in parsed.devices),
         )
         return parsed
+
+    def _apply_system_metadata(
+        self, parsed: JsonParsedData, *, system_info_loaded: bool
+    ) -> None:
+        """Apply controller metadata without assigning it to attached sensors."""
+        if self._system_info is None:
+            return
+        model = self._system_info.get("model")
+        if not isinstance(model, str) or not model:
+            return
+        matches = [device for device in parsed.devices if device.model == model]
+        if len(matches) != 1:
+            if system_info_loaded:
+                LOGGER.warning(
+                    "Cannot match controller metadata to exactly one device with "
+                    "model %s",
+                    model,
+                )
+            return
+        host = matches[0]
+        serial = self._system_info.get("serialNumber")
+        if isinstance(serial, str) and serial.strip().lower() not in {"", "unset"}:
+            host.serial_number = serial.strip()
+        elif serial is None or isinstance(serial, str):
+            host.serial_number = host.id
+        for device in parsed.devices:
+            if device is not host:
+                device.via_device_id = host.id
+                device.name = f"{host.name} {device.name}"
 
     def _server_name(self) -> str | None:
         """Return the controller's configured label when available."""

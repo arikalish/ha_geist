@@ -1,0 +1,90 @@
+name: Release on merge
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-on-merge
+  queue: max
+
+jobs:
+  eligibility:
+    if: ${{ github.event.pull_request.merged == true }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+      - name: Check PR title and merge commit header
+        id: check
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          MERGE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: >-
+          python scripts/release.py check --pull-request-title "$PR_TITLE"
+          --merge-commit "$MERGE_COMMIT" --output "$GITHUB_OUTPUT"
+
+  release:
+    needs: eligibility
+    if: ${{ needs.eligibility.outputs.should_release == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Test release preparation
+        run: python -m unittest discover -s tests -p test_release.py
+      - name: Prepare version and tag
+        id: version
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python scripts/release.py prepare --pull-request "$PR_NUMBER" --output "$GITHUB_OUTPUT"
+      - name: Test integration
+        run: python -m unittest discover -s tests
+      - name: Lint
+        run: >-
+          python -m ruff check scripts/release.py scripts/__init__.py
+          tests/test_release.py
+      - name: Check formatting
+        run: >-
+          python -m ruff format --check scripts/release.py scripts/__init__.py
+          tests/test_release.py
+      - name: Package integration
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python scripts/release.py build --output-dir artifacts
+          test -f "artifacts/ha_geist-$RELEASE_TAG.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ha-geist-${{ steps.version.outputs.tag }}
+          path: artifacts/ha_geist-${{ steps.version.outputs.tag }}.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: python scripts/release.py publish --tag "$RELEASE_TAG" --artifact "artifacts/ha_geist-$RELEASE_TAG.zip"

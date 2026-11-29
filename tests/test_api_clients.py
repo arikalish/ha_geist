@@ -40,7 +40,10 @@ from custom_components.ha_geist.button import GeistAlarmAcknowledgeButton
 from custom_components.ha_geist.button import async_setup_entry as async_setup_buttons
 from custom_components.ha_geist.const import API_TYPE_JSON, CONF_API_TYPE
 from custom_components.ha_geist.coordinator import BlueprintDataUpdateCoordinator
-from custom_components.ha_geist.entity import IntegrationBlueprintEntity, json_device_info
+from custom_components.ha_geist.entity import (
+    IntegrationBlueprintEntity,
+    json_device_info,
+)
 from custom_components.ha_geist.exceptions import (
     IntegrationBlueprintApiClientAuthenticationError,
     IntegrationBlueprintApiClientError,
@@ -168,7 +171,7 @@ class TestApiClients(unittest.TestCase):
     """Validate the XML and JSON API clients."""
 
     def test_json_entities_use_device_specific_unique_ids(self) -> None:
-        """Identical measurements and relays on different devices have distinct unique IDs and use device-based names."""
+        """Measurements and relays have device-specific IDs and names."""
         data = _parse_devices(
             {
                 device_id: {
@@ -282,9 +285,25 @@ class TestApiClients(unittest.TestCase):
             asyncio.run(client.async_get_data())
         self.assertEqual(
             logs.records[0].getMessage(),
-            "Parsed data.xml: server_host=geist.local, server_name=Office Monitor, devices=0",
+            "Parsed data.xml: server_host=geist.local, server_name=Office Monitor, "
+            "devices=0",
         )
         self.assertNotIn("url-password", "\n".join(logs.output))
+
+    def test_xml_entity_expansion_is_rejected(self) -> None:
+        """XML entities are rejected instead of being expanded in sensor data."""
+        xml = """<!DOCTYPE server [<!ENTITY value "25.0">]>
+            <server><devices><device id="host">
+              <field key="TempC" value="&value;" />
+            </device></devices></server>"""
+        client = IntegrationBlueprintApiClient(
+            None,
+            None,
+            FakeSession([FakeResponse(text_data=xml)]),  # type: ignore[arg-type]
+            "http://geist.local",
+        )
+        with self.assertRaises(IntegrationBlueprintApiClientError):
+            asyncio.run(client.async_get_data())
 
     def test_xml_alarms_are_read_from_device_data(self) -> None:
         """Only configured XML alarms are exposed."""
@@ -620,7 +639,7 @@ class TestApiClients(unittest.TestCase):
             self.assertLogs("custom_components.ha_geist", level="WARNING"),
         ):
             result = asyncio.run(
-                BlueprintDataUpdateCoordinator._async_update_data(coordinator)  # type: ignore[arg-type]
+                BlueprintDataUpdateCoordinator._async_update_data(coordinator)  # type: ignore[arg-type]  # noqa: SLF001
             )
         self.assertIs(result, data)
         self.assertIsNone(data.alarms)
@@ -1668,9 +1687,10 @@ class TestApiClients(unittest.TestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Parsed JSON device data: server_host=geist.local, server_name=Office Monitor, devices=2, "
-                "measurements=2, relays=1",
-                "Parsed JSON alarm data: server_host=geist.local, server_name=Office Monitor, alarms=1",
+                "Parsed JSON device data: server_host=geist.local, "
+                "server_name=Office Monitor, devices=2, measurements=2, relays=1",
+                "Parsed JSON alarm data: server_host=geist.local, "
+                "server_name=Office Monitor, alarms=1",
             ],
         )
         for secret in ("private-token", "private-password", "url-user", "url-password"):
@@ -1692,8 +1712,8 @@ class TestApiClients(unittest.TestCase):
                     asyncio.run(client.async_get_data())
                 messages = [record.getMessage() for record in logs.records]
                 self.assertIn(
-                    "Parsed JSON device data: server_host=geist.local, server_name=None, "
-                    "devices=0, measurements=0, relays=0",
+                    "Parsed JSON device data: server_host=geist.local, "
+                    "server_name=None, devices=0, measurements=0, relays=0",
                     messages,
                 )
 
@@ -1813,12 +1833,7 @@ class TestApiClients(unittest.TestCase):
         )
         entity = FieldSensor(
             coordinator=coordinator,  # type: ignore[arg-type]
-            device_id="device-1",
-            device_name="Climate",
-            manufacturer=None,
-            model=None,
-            serial_number=None,
-            sw_version=None,
+            device=Device(id="device-1", name="Climate"),
             field_key="Humidity",
             nice_name="Humidity",
         )
@@ -1835,12 +1850,7 @@ class TestApiClients(unittest.TestCase):
         sensors = {
             key: FieldSensor(
                 coordinator=coordinator,  # type: ignore[arg-type]
-                device_id="device-1",
-                device_name="Climate",
-                manufacturer=None,
-                model=None,
-                serial_number=None,
-                sw_version=None,
+                device=Device(id="device-1", name="Climate"),
                 field_key=key,
                 nice_name=key,
             )
@@ -2060,7 +2070,7 @@ class TestApiClients(unittest.TestCase):
                 self.assertEqual(result.devices[0].serial_number, "device-1")
 
     def test_json_attached_devices_are_linked_to_the_host(self) -> None:
-        """Devices other than the matched controller are named after and linked to it."""
+        """Attached devices are named after and linked to the controller."""
         devices = {
             "host": {"type": "BB-REL-THA4", "label": "Office"},
             "sensor": {"type": "ccat", "label": "Digital Sensor"},
@@ -2154,7 +2164,7 @@ class TestApiClients(unittest.TestCase):
             "custom_components.ha_geist.coordinator.dr.async_get", return_value=registry
         ):
             result = asyncio.run(
-                BlueprintDataUpdateCoordinator._async_update_data(coordinator)  # type: ignore[arg-type]
+                BlueprintDataUpdateCoordinator._async_update_data(coordinator)  # type: ignore[arg-type]  # noqa: SLF001
             )
 
         self.assertIs(result, device_data)
@@ -2209,7 +2219,7 @@ class TestApiClients(unittest.TestCase):
             "custom_components.ha_geist.coordinator.dr.async_get", return_value=registry
         ):
             result = asyncio.run(
-                BlueprintDataUpdateCoordinator._async_update_data(coordinator)  # type: ignore[arg-type]
+                BlueprintDataUpdateCoordinator._async_update_data(coordinator)  # type: ignore[arg-type]  # noqa: SLF001
             )
 
         self.assertIs(result, data)
@@ -2405,9 +2415,7 @@ class TestPollingRecovery(unittest.IsolatedAsyncioTestCase):
         await self._poll(json_coordinator)
         self.assertTrue(json_coordinator.last_update_success)
         self.assertFalse(
-            any(
-                "/api/auth/" in request["url"] for request in json_session.requests[4:]
-            )
+            any("/api/auth/" in request["url"] for request in json_session.requests[4:])
         )
 
     async def test_initial_authentication_still_fails_setup(self) -> None:
