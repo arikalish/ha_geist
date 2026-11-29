@@ -18,6 +18,7 @@ from scripts.release import (
     build_archive,
     prepare_release,
     publish_release,
+    release_is_enabled,
     roll_changelog,
 )
 
@@ -43,6 +44,47 @@ Unrelated documentation.
 
 class TestRelease(unittest.TestCase):
     """Validate releases without Home Assistant or external GitHub operations."""
+
+    def test_skip_release_checks_the_pr_title_and_exact_merge_header(self) -> None:
+        """Skip marked merges even when newer unmarked commits are on main."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _git(root, "init", "--initial-branch=main")
+            _git(root, "config", "user.name", "Release test")
+            _git(root, "config", "user.email", "test@example.invalid")
+            for title, subject, expected in (
+                ("Update dependencies", "[skip release] Merge pull request #13", False),
+                ("Update dependencies", "[SKIP RELEASE] Squashed update", False),
+                ("Update dependencies", "Merge update [Skip Release]", False),
+                ("[skip release] Update dependencies", "Merge update", False),
+                ("[SKIP RELEASE] Update dependencies", "Merge update", False),
+                ("Update dependencies", "Merge update", True),
+            ):
+                with self.subTest(title=title, subject=subject):
+                    _git(
+                        root,
+                        "commit",
+                        "--allow-empty",
+                        "-m",
+                        subject,
+                        "-m",
+                        "Co-authored-by: Copilot "
+                        "<223556219+Copilot@users.noreply.github.com>",
+                    )
+                    merge_commit = _git(root, "rev-parse", "HEAD")
+                    _git(
+                        root,
+                        "commit",
+                        "--allow-empty",
+                        "-m",
+                        "Later unmarked merge",
+                        "-m",
+                        "Co-authored-by: Copilot "
+                        "<223556219+Copilot@users.noreply.github.com>",
+                    )
+                    self.assertEqual(
+                        release_is_enabled(root, title, merge_commit), expected
+                    )
 
     def test_changelog_rollover_preserves_history_and_other_sections(self) -> None:
         """Move only the changelog's Unreleased notes and retain newline style."""

@@ -96,6 +96,13 @@ def roll_changelog(text: str, version: str) -> str:
     return text[: unreleased.start()] + replacement + text[unreleased.end() :]
 
 
+def release_is_enabled(root: Path, pull_request_title: str, merge_commit: str) -> bool:
+    """Honor skip markers in the PR title or the exact merge commit's subject."""
+    subject = _git(root, "show", "-s", "--format=%s", merge_commit, "--")
+    marker = "[skip release]"
+    return marker not in pull_request_title.lower() and marker not in subject.lower()
+
+
 def prepare_release(root: Path, pull_request: int) -> str:
     """Atomically push a version commit/tag, or resume this PR's existing release."""
     if pull_request < 1:
@@ -277,6 +284,10 @@ def main() -> None:
     """Run a release workflow step."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check")
+    check.add_argument("--pull-request-title", required=True)
+    check.add_argument("--merge-commit", required=True)
+    check.add_argument("--output", required=True, type=Path)
     prepare = commands.add_parser("prepare")
     prepare.add_argument("--pull-request", required=True, type=int)
     prepare.add_argument("--output", required=True, type=Path)
@@ -288,7 +299,16 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     root = Path(__file__).resolve().parents[1]
-    if args.command == "prepare":
+    if args.command == "check":
+        enabled = release_is_enabled(root, args.pull_request_title, args.merge_commit)
+        LOGGER.info(
+            "Release %s for merge %s",
+            "enabled" if enabled else "skipped",
+            args.merge_commit,
+        )
+        with args.output.open("a", encoding="utf-8") as output:
+            output.write(f"should_release={str(enabled).lower()}\n")
+    elif args.command == "prepare":
         tag = prepare_release(root, args.pull_request)
         with args.output.open("a", encoding="utf-8") as output:
             output.write(f"tag={tag}\n")
