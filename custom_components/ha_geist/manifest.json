@@ -1,6 +1,11 @@
 {
   "domain": "ha_geist",
   "name": "HA Geist",
+  "categories": [
+    "sensors",
+    "energy.meters_monitoring",
+    "climate"
+  ],
   "codeowners": [
     "@arikalish"
   ],

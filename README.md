@@ -127,6 +127,7 @@ protection must allow the GitHub Actions token.
 - Automatically create patch versions and GitHub releases on PR merges, moving
   README Unreleased notes into the released version.
 - Run automated tests and build installable integration ZIPs in GitHub Actions.
+- Categorize the integration for sensors, energy monitoring, and climate.
 
 ### 0.1.1
 
