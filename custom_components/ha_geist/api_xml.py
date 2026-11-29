@@ -23,10 +23,10 @@ if TYPE_CHECKING:
     from xml.etree.ElementTree import Element
 
 
-def _verify_response_or_raise(response: aiohttp.ClientResponse) -> None:
+def _verify_response_or_raise(response: aiohttp.ClientResponse, endpoint: str) -> None:
     """Verify that the response is valid."""
     if response.status in (401, 403):
-        msg = "Invalid credentials"
+        msg = f"Invalid credentials at {endpoint} (HTTP {response.status})"
         raise IntegrationBlueprintApiClientAuthenticationError(msg)
     response.raise_for_status()
 
@@ -168,13 +168,17 @@ class IntegrationBlueprintApiClient:
             )
         else:
             url = "http://example.com/data.xml"
+        parsed_url = urlsplit(url)
+        endpoint = f"{parsed_url.hostname}{parsed_url.path}"
         try:
-            async with async_timeout.timeout(15):
-                auth = None
-                if self._username and self._password:
-                    auth = aiohttp.BasicAuth(self._username, self._password)
-                response = await self._session.request(method="GET", url=url, auth=auth)
-                _verify_response_or_raise(response)
+            auth = None
+            if self._username and self._password:
+                auth = aiohttp.BasicAuth(self._username, self._password)
+            async with (
+                async_timeout.timeout(15),
+                self._session.request(method="GET", url=url, auth=auth) as response,
+            ):
+                _verify_response_or_raise(response, endpoint)
                 text = await response.text()
                 root = fromstring(text)
                 parsed = _parse_xml(root, text)
@@ -188,10 +192,15 @@ class IntegrationBlueprintApiClient:
         except IntegrationBlueprintApiClientAuthenticationError:
             raise
         except TimeoutError as exception:
-            msg = f"Timeout error fetching information - {exception}"
+            msg = f"Timeout fetching information from {endpoint}"
             raise IntegrationBlueprintApiClientCommunicationError(msg) from exception
         except (aiohttp.ClientError, socket.gaierror) as exception:
-            msg = f"Error fetching information - {exception}"
+            msg = (
+                f"Error fetching information from {endpoint}: "
+                f"{type(exception).__name__}"
+            )
+            if isinstance(exception, aiohttp.ClientResponseError):
+                msg += f" (HTTP {exception.status})"
             raise IntegrationBlueprintApiClientCommunicationError(msg) from exception
         except Exception as exception:  # pylint: disable=broad-except
             msg = f"Something really wrong happened! - {exception}"

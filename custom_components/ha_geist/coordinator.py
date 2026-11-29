@@ -52,6 +52,8 @@ class BlueprintDataUpdateCoordinator(DataUpdateCoordinator):
         try:
             data = await self.config_entry.runtime_data.client.async_get_data()
         except IntegrationBlueprintApiClientAuthenticationError as exception:
+            if self.data is not None:
+                raise UpdateFailed(exception) from exception
             raise ConfigEntryAuthFailed(exception) from exception
         except IntegrationBlueprintApiClientError as exception:
             raise UpdateFailed(exception) from exception

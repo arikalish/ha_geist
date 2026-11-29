@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from homeassistant.const import CONF_PASSWORD, CONF_URL, CONF_USERNAME, Platform
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -42,7 +43,8 @@ async def async_setup_entry(
     coordinator = BlueprintDataUpdateCoordinator(
         hass=hass,
         logger=LOGGER,
-        name=DOMAIN,
+        config_entry=entry,
+        name=f"{DOMAIN} ({urlsplit(entry.data[CONF_URL]).hostname}, {entry.entry_id})",
         update_interval=timedelta(seconds=30),
     )
     api_type = entry.data.get(CONF_API_TYPE, API_TYPE_XML)
