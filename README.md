@@ -124,6 +124,10 @@ protection must allow the GitHub Actions token.
 
 ### Unreleased
 
+### 0.1.4
+
+- No changelog entries were provided.
+
 ### 0.1.3
 
 - No changelog entries were provided.
