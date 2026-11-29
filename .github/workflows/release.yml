@@ -13,8 +13,33 @@ concurrency:
   queue: max
 
 jobs:
+  eligibility:
+    if: ${{ github.event.pull_request.merged == true }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+      - name: Check PR title and merge commit header
+        id: check
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          MERGE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: >-
+          python scripts/release.py check --pull-request-title "$PR_TITLE"
+          --merge-commit "$MERGE_COMMIT" --output "$GITHUB_OUTPUT"
+
   release:
-    if: ${{ github.event.pull_request.merged == true && !contains(github.event.pull_request.title, '[skip release]') }}
+    needs: eligibility
+    if: ${{ needs.eligibility.outputs.should_release == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
