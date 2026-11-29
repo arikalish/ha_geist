@@ -12,6 +12,8 @@ from typing import Any, TypedDict
 
 
 class ParsedData(TypedDict):
+    """Normalized devices, raw XML, and optional alarms from an XML response."""
+
     devices: list[Device]
     raw: str
     alarms: list[Alarm] | None
@@ -45,9 +47,11 @@ def unique_alarm_ids(alarms: list[Alarm]) -> list[Alarm]:
 
 @dataclass
 class Field:
+    """A field reported by the XML API."""
+
     key: str
     value: str | None
-    niceName: str | None
+    niceName: str | None  # noqa: N815
 
 
 @dataclass
@@ -120,6 +124,8 @@ def find_alarm(data: object, alarm_id: str) -> Alarm | None:
 
 @dataclass
 class Device:
+    """An XML device and its reported fields and controller metadata."""
+
     id: str
     name: str
     type: str | None = None

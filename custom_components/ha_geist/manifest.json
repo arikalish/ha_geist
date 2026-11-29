@@ -21,5 +21,8 @@
   "documentation": "https://github.com/arikalish/ha_geist",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/arikalish/ha_geist/issues",
+  "requirements": [
+    "defusedxml==0.7.1"
+  ],
   "version": "0.1.1"
 }

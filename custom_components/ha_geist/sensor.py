@@ -150,7 +150,7 @@ async def async_setup_entry(
         if not isinstance(data, JsonParsedData):
             message = "The JSON API returned unexpected data"
             raise HomeAssistantError(message)
-        _setup_json_sensors(hass, entry, data, async_add_entities)
+        _setup_json_sensors(entry, data, async_add_entities)
         _setup_alarm_sensors(hass, entry, async_add_entities)
         return
 
@@ -158,10 +158,6 @@ async def async_setup_entry(
 
     entities: list[FieldSensor] = []
     for dev in devices:
-        device_id = dev.id
-        device_name = dev.name
-        manufacturer = dev.manufacturer if hasattr(dev, "manufacturer") else None
-        model = dev.type if hasattr(dev, "type") else None
         fields = dev.fields or {}
         for key, field_obj in fields.items():
             if isinstance(field_obj, Field):
@@ -172,13 +168,7 @@ async def async_setup_entry(
             entities.append(
                 FieldSensor(
                     coordinator=coordinator,
-                    device_id=device_id or "",
-                    device_name=device_name or "",
-                    manufacturer=manufacturer,
-                    model=model,
-                    serial_number=dev.serial_number,
-                    sw_version=dev.sw_version,
-                    via_device_id=dev.via_device_id,
+                    device=dev,
                     field_key=key,
                     nice_name=nice,
                 )
@@ -190,7 +180,6 @@ async def async_setup_entry(
 
 
 def _setup_json_sensors(
-    hass: HomeAssistant,
     entry: IntegrationBlueprintConfigEntry,
     data: JsonParsedData,
     async_add_entities: AddEntitiesCallback,
@@ -318,32 +307,26 @@ class FieldSensor(IntegrationBlueprintEntity, SensorEntity):
     def __init__(
         self,
         coordinator: BlueprintDataUpdateCoordinator,
-        device_id: str,
-        device_name: str,
-        manufacturer: str | None,
-        model: str | None,
-        serial_number: str | None,
-        sw_version: str | None,
+        device: Device,
         field_key: str,
         nice_name: str,
-        via_device_id: str | None = None,
     ) -> None:
         """Initialize the field sensor."""
         super().__init__(coordinator)
-        self._device_id = device_id
+        self._device_id = device.id or ""
         self._field_key = field_key
         self._attr_name = "Relative Humidity" if field_key == "Humidity" else nice_name
         # Make unique id per entity using the device `id` and field key
-        self._attr_unique_id = f"{device_id}_{field_key}"
+        self._attr_unique_id = f"{self._device_id}_{field_key}"
         # DeviceInfo for grouping sensors under a Home Assistant device
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device_id)},
-            name=device_name or None,
-            manufacturer=manufacturer,
-            model=model,
-            serial_number=serial_number,
-            sw_version=sw_version,
-            via_device=(DOMAIN, via_device_id) if via_device_id else None,
+            identifiers={(DOMAIN, self._device_id)},
+            name=device.name or None,
+            manufacturer=getattr(device, "manufacturer", None),
+            model=getattr(device, "type", None),
+            serial_number=device.serial_number,
+            sw_version=device.sw_version,
+            via_device=(DOMAIN, device.via_device_id) if device.via_device_id else None,
         )
 
         # Unit of measurement
@@ -486,10 +469,13 @@ class JsonSensorEntity(IntegrationBlueprintEntity, SensorEntity):
                     "A temperature unit requires a temperature or dewpoint measurement"
                 )
                 raise ValueError(msg)
-            suffix = f"{field_key[:-1]}{'C' if temperature_unit == UnitOfTemperature.CELSIUS else 'F'}"
+            temperature_suffix = (
+                "C" if temperature_unit == UnitOfTemperature.CELSIUS else "F"
+            )
+            suffix = f"{field_key[:-1]}{temperature_suffix}"
             self._attr_unique_id = f"{self._attr_unique_id}_{suffix.lower()}"
             name = re.sub(r"\s*\([CF]\)$", "", name, flags=re.IGNORECASE)
-            self._attr_name = f"{name} ({'C' if temperature_unit == UnitOfTemperature.CELSIUS else 'F'})"
+            self._attr_name = f"{name} ({temperature_suffix})"
             self._attr_suggested_unit_of_measurement = temperature_unit
         if field_key:
             self._attr_icon = FieldSensor.icon_for_field_key(field_key)

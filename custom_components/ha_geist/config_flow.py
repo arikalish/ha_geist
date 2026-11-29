@@ -190,8 +190,9 @@ class BlueprintFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             await json_client.async_get_data()
         except IntegrationBlueprintApiClientCommunicationError as exception:
             if xml_error and "invalid credentials" in str(xml_error).lower():
+                message = "Invalid credentials"
                 raise IntegrationBlueprintApiClientAuthenticationError(
-                    "Invalid credentials"
+                    message
                 ) from exception
             raise
         return API_TYPE_JSON
