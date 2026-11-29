@@ -2,20 +2,35 @@
     "config": {
         "step": {
             "user": {
-                "description": "If you need help with the configuration have a look here: https://github.com/arikalish/ha_geist",
+                "title": "Connect to a Geist device",
+                "description": "Enter the device URL, an optional name for this entry and, if required, its credentials. The integration detects whether the device uses the XML or JSON API.",
                 "data": {
+                    "url": "Device URL",
+                    "name": "Name",
+                    "username": "Username",
+                    "password": "Password"
+                }
+            },
+            "reconfigure": {
+                "title": "Update Geist device connection",
+                "description": "Update the device URL, entry name and optional credentials. Clear the username and password to connect without authentication.",
+                "data": {
+                    "url": "Device URL",
+                    "name": "Name",
                     "username": "Username",
                     "password": "Password"
                 }
             }
         },
         "error": {
-            "auth": "Username/Password is wrong.",
+            "auth": "The username or password is wrong, or the account lacks the required permissions.",
             "connection": "Unable to connect to the server.",
+            "already_configured": "This device URL is already configured.",
             "unknown": "Unknown error occurred."
         },
         "abort": {
-            "already_configured": "This entry is already configured."
+            "already_configured": "This entry is already configured.",
+            "reconfigure_successful": "The device connection was updated."
         }
     }
 }
