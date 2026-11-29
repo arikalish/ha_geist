@@ -18,6 +18,15 @@ ignore = [
 [lint.flake8-pytest-style]
 fixture-parentheses = false
 
+[lint.per-file-ignores]
+"tests/*.py" = [
+    "S101", # Assertions are required in tests.
+    "S106", # Test credentials are deliberately synthetic.
+]
+"tests/test_api_clients.py" = [
+    "PLR0915", # End-to-end scenarios include setup and explicit assertions.
+]
+
 [lint.pyupgrade]
 keep-runtime-typing = true
 

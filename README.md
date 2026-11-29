@@ -125,6 +125,7 @@ protection must allow the GitHub Actions token.
 
 ### Unreleased
 
+- Resolve repository-wide lint errors and harden XML parsing against entities.
 - Honor `[skip release]` in merge commit headers as well as PR titles.
 
 ### 0.1.4

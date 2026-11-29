@@ -1,5 +1,8 @@
 """Tests for Geist connection setup and reconfiguration."""
 
+# These tests use unittest rather than pytest assertions.
+# ruff: noqa: PT009
+
 from __future__ import annotations
 
 import unittest
