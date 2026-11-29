@@ -17,12 +17,15 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.ha_geist.api_json import GeistJsonApiClient, _parse_devices
@@ -37,7 +40,7 @@ from custom_components.ha_geist.button import GeistAlarmAcknowledgeButton
 from custom_components.ha_geist.button import async_setup_entry as async_setup_buttons
 from custom_components.ha_geist.const import API_TYPE_JSON, CONF_API_TYPE
 from custom_components.ha_geist.coordinator import BlueprintDataUpdateCoordinator
-from custom_components.ha_geist.entity import json_device_info
+from custom_components.ha_geist.entity import IntegrationBlueprintEntity, json_device_info
 from custom_components.ha_geist.exceptions import (
     IntegrationBlueprintApiClientAuthenticationError,
     IntegrationBlueprintApiClientError,
@@ -76,7 +79,12 @@ class FakeResponse:
         """Raise for an unsuccessful status."""
         if self.status >= HTTPStatus.BAD_REQUEST:
             message = f"unexpected HTTP status: {self.status}"
-            raise RuntimeError(message)
+            raise aiohttp.ClientResponseError(
+                request_info=MagicMock(real_url="http://geist.local"),
+                history=(),
+                status=self.status,
+                message=message,
+            )
 
     async def json(self, **kwargs: Any) -> dict[str, Any]:
         """Return the configured JSON response."""
@@ -96,39 +104,47 @@ class FakeResponse:
 class FakeRequest:
     """Request object supporting both aiohttp's await and context-manager APIs."""
 
-    def __init__(self, response: FakeResponse) -> None:
+    def __init__(self, response: FakeResponse | BaseException) -> None:
         """Create a request wrapper."""
         self.response = response
+        self.exited = False
 
     def __await__(self) -> Any:
         """Allow the request to be awaited like aiohttp's request wrapper."""
 
         async def resolve() -> FakeResponse:
+            if isinstance(self.response, BaseException):
+                raise self.response
             return self.response
 
         return resolve().__await__()
 
     async def __aenter__(self) -> FakeResponse:
         """Enter the async response context."""
+        if isinstance(self.response, BaseException):
+            raise self.response
         return self.response
 
     async def __aexit__(self, *exc_info: object) -> None:
         """Exit the async response context."""
-        return
+        self.exited = True
 
 
 class FakeSession:
     """Record requests and return a configured response sequence."""
 
-    def __init__(self, responses: list[FakeResponse]) -> None:
+    def __init__(self, responses: list[FakeResponse | BaseException]) -> None:
         """Create a session with queued responses."""
         self.responses = iter(responses)
         self.requests: list[dict[str, Any]] = []
+        self.contexts: list[FakeRequest] = []
 
     def request(self, **kwargs: Any) -> FakeRequest:
         """Record a request and return the next response."""
         self.requests.append(kwargs)
-        return FakeRequest(next(self.responses))
+        request = FakeRequest(next(self.responses))
+        self.contexts.append(request)
+        return request
 
 
 def api_response(data: Any = None, *, ret_code: int = 0) -> FakeResponse:
@@ -2220,3 +2236,268 @@ class TestApiClients(unittest.TestCase):
                 await client.async_get_data()
 
         asyncio.run(run())
+
+
+class TestPollingRecovery(unittest.IsolatedAsyncioTestCase):
+    """Exercise recovery through Home Assistant's scheduled coordinator path."""
+
+    async def asyncSetUp(self) -> None:
+        """Create a Home Assistant instance and track coordinators for cleanup."""
+        self.config_dir = tempfile.TemporaryDirectory()
+        self.hass = HomeAssistant(self.config_dir.name)
+        await dr.async_load(self.hass)
+        self.coordinators: list[BlueprintDataUpdateCoordinator] = []
+
+    async def asyncTearDown(self) -> None:
+        """Cancel scheduled updates and release Home Assistant resources."""
+        for coordinator in self.coordinators:
+            await coordinator.async_shutdown()
+        await self.hass.async_stop(force=True)
+        self.config_dir.cleanup()
+
+    def _coordinator(
+        self, client: GeistJsonApiClient | IntegrationBlueprintApiClient
+    ) -> BlueprintDataUpdateCoordinator:
+        entry = SimpleNamespace(
+            entry_id=f"entry-{len(self.coordinators)}",
+            domain="ha_geist",
+            title="Test host",
+            state=ConfigEntryState.SETUP_IN_PROGRESS,
+            pref_disable_polling=False,
+            async_on_unload=MagicMock(),
+            async_start_reauth=MagicMock(),
+            runtime_data=SimpleNamespace(client=client),
+        )
+        coordinator = BlueprintDataUpdateCoordinator(
+            self.hass,
+            logging.getLogger(__name__),
+            config_entry=entry,
+            name=entry.entry_id,
+            update_interval=timedelta(seconds=30),
+        )
+        coordinator.async_add_listener(MagicMock())
+        self.coordinators.append(coordinator)
+        return coordinator
+
+    async def _poll(self, coordinator: BlueprintDataUpdateCoordinator) -> None:
+        coordinator._async_unsub_refresh()  # noqa: SLF001
+        await coordinator._handle_refresh_interval()  # noqa: SLF001
+
+    async def _failed_poll(self, coordinator: BlueprintDataUpdateCoordinator) -> None:
+        await self._poll(coordinator)
+        self.assertFalse(IntegrationBlueprintEntity(coordinator).available)
+        self.assertIsInstance(coordinator.last_exception, UpdateFailed)
+        self.assertIsNotNone(coordinator._unsub_refresh)  # noqa: SLF001
+        coordinator.config_entry.async_start_reauth.assert_not_called()
+
+    async def test_json_rejections_recover_without_reload(self) -> None:
+        """Rejected sessions, including failed renewal, recover on a later poll."""
+        for failures in (
+            [api_response(ret_code=1001)],
+            [
+                api_response(ret_code=1002),
+                login_response(),
+                api_response(ret_code=1002),
+            ],
+            [api_response(ret_code=1002), api_response(ret_code=1004)],
+            [FakeResponse(status=401)],
+            [FakeResponse(status=403)],
+        ):
+            with self.subTest(failures=failures):
+                session = FakeSession(
+                    [
+                        login_response("old-session"),
+                        api_response({}),
+                        api_response({}),
+                        api_response({"trigger": {}}),
+                        *failures,
+                        api_response(ret_code=1004),
+                        login_response("new-session"),
+                        api_response({}),
+                        api_response({"trigger": {}}),
+                    ]
+                )
+                client = GeistJsonApiClient(
+                    "test-user",
+                    "not-a-real-password",
+                    session,  # type: ignore[arg-type]
+                    "http://geist.local",
+                )
+                coordinator = self._coordinator(client)
+                await coordinator.async_config_entry_first_refresh()
+                self.assertTrue(client.can_control)
+                await self._failed_poll(coordinator)
+                self.assertFalse(client.can_control)
+                await self._failed_poll(coordinator)
+                await self._poll(coordinator)
+                self.assertTrue(IntegrationBlueprintEntity(coordinator).available)
+                self.assertIsNotNone(coordinator._unsub_refresh)  # noqa: SLF001
+                self.assertEqual(session.requests[-2]["json"]["token"], "new-session")
+                self.assertTrue(
+                    session.requests[-3]["url"].endswith("/api/auth/test-user")
+                )
+
+    async def test_xml_failures_recover_and_release_response(self) -> None:
+        """HTTP failures, malformed XML, and timeouts do not strand XML entries."""
+        xml = "<server><devices /></server>"
+        for failure in (
+            FakeResponse(status=401),
+            FakeResponse(status=403),
+            FakeResponse(status=503),
+            FakeResponse(text_data="not XML"),
+            TimeoutError(),
+        ):
+            with self.subTest(failure=failure):
+                session = FakeSession(
+                    [FakeResponse(text_data=xml), failure, FakeResponse(text_data=xml)]
+                )
+                client = IntegrationBlueprintApiClient(
+                    "test-user",
+                    "not-a-real-password",
+                    session,  # type: ignore[arg-type]
+                    "http://geist.local",
+                )
+                coordinator = self._coordinator(client)
+                await coordinator.async_config_entry_first_refresh()
+                await self._failed_poll(coordinator)
+                await self._poll(coordinator)
+                self.assertTrue(IntegrationBlueprintEntity(coordinator).available)
+                for context in session.contexts:
+                    if isinstance(context.response, FakeResponse):
+                        self.assertTrue(context.exited)
+
+    async def test_json_timeout_does_not_affect_xml_entry(self) -> None:
+        """A transient JSON transport failure recovers without disturbing XML."""
+        json_session = FakeSession(
+            [
+                login_response(),
+                api_response({}),
+                api_response({}),
+                api_response({"trigger": {}}),
+                TimeoutError(),
+                api_response({}),
+                api_response({"trigger": {}}),
+            ]
+        )
+        json_coordinator = self._coordinator(
+            GeistJsonApiClient(
+                "test-user",
+                "not-a-real-password",
+                json_session,  # type: ignore[arg-type]
+                "http://json.local",
+            )
+        )
+        xml_coordinator = self._coordinator(
+            IntegrationBlueprintApiClient(
+                None,
+                None,
+                FakeSession(  # type: ignore[arg-type]
+                    [FakeResponse(text_data="<server><devices /></server>")] * 2
+                ),
+                "http://xml.local",
+            )
+        )
+        await json_coordinator.async_config_entry_first_refresh()
+        await xml_coordinator.async_config_entry_first_refresh()
+        await self._failed_poll(json_coordinator)
+        await self._poll(xml_coordinator)
+        self.assertTrue(xml_coordinator.last_update_success)
+        await self._poll(json_coordinator)
+        self.assertTrue(json_coordinator.last_update_success)
+        self.assertFalse(
+            any(
+                "/api/auth/" in request["url"] for request in json_session.requests[4:]
+            )
+        )
+
+    async def test_initial_authentication_still_fails_setup(self) -> None:
+        """Incorrect initial credentials remain a strict setup failure."""
+        for client in (
+            GeistJsonApiClient(
+                "test-user",
+                "not-a-real-password",
+                FakeSession([api_response(ret_code=1004)]),  # type: ignore[arg-type]
+                "http://geist.local",
+            ),
+            IntegrationBlueprintApiClient(
+                "test-user",
+                "not-a-real-password",
+                FakeSession([FakeResponse(status=401)]),  # type: ignore[arg-type]
+                "http://geist.local",
+            ),
+        ):
+            coordinator = self._coordinator(client)
+            with (
+                self.subTest(client=client),
+                self.assertRaises(ConfigEntryAuthFailed),
+            ):
+                await coordinator.async_config_entry_first_refresh()
+
+    async def test_xml_response_cleanup_on_interrupted_body(self) -> None:
+        """Timeout and cancellation while reading XML release the response."""
+        for error in (TimeoutError(), asyncio.CancelledError()):
+            with self.subTest(error=error):
+                response = FakeResponse()
+                session = FakeSession([response])
+                client = IntegrationBlueprintApiClient(
+                    None,
+                    None,
+                    session,  # type: ignore[arg-type]
+                    "http://geist.local",
+                )
+                with (
+                    patch.object(response, "text", AsyncMock(side_effect=error)),
+                    self.assertRaises(
+                        asyncio.CancelledError
+                        if isinstance(error, asyncio.CancelledError)
+                        else IntegrationBlueprintApiClientError
+                    ),
+                ):
+                    await client.async_get_data()
+                self.assertTrue(session.contexts[0].exited)
+
+    async def test_authentication_diagnostics_are_sanitized(self) -> None:
+        """Failures identify the endpoint and status without URL/login secrets."""
+        for client, expected in (
+            (
+                GeistJsonApiClient(
+                    "test-user",
+                    "not-a-real-password",
+                    FakeSession([api_response(ret_code=1004)]),  # type: ignore[arg-type]
+                    "http://url-user:url-password@geist.local",
+                ),
+                "geist.local/api/auth (API result 1004)",
+            ),
+            (
+                GeistJsonApiClient(
+                    "test-user",
+                    "not-a-real-password",
+                    FakeSession([FakeResponse(status=403)]),  # type: ignore[arg-type]
+                    "http://url-user:url-password@geist.local",
+                ),
+                "geist.local/api/auth (HTTP 403)",
+            ),
+            (
+                IntegrationBlueprintApiClient(
+                    "test-user",
+                    "not-a-real-password",
+                    FakeSession([FakeResponse(status=401)]),  # type: ignore[arg-type]
+                    "http://url-user:url-password@geist.local/data.xml",
+                ),
+                "geist.local/data.xml (HTTP 401)",
+            ),
+        ):
+            with self.subTest(client=client):
+                with self.assertRaises(
+                    IntegrationBlueprintApiClientAuthenticationError
+                ) as context:
+                    await client.async_get_data()
+                message = str(context.exception)
+                self.assertIn(expected, message)
+                for secret in (
+                    "test-user",
+                    "not-a-real-password",
+                    "url-user",
+                    "url-password",
+                ):
+                    self.assertNotIn(secret, message)

@@ -20,10 +20,10 @@ from .exceptions import (
 from .types import Alarm, Device, Field, ParsedData, unique_alarm_ids
 
 
-def _verify_response_or_raise(response: aiohttp.ClientResponse) -> None:
+def _verify_response_or_raise(response: aiohttp.ClientResponse, endpoint: str) -> None:
     """Verify that the response is valid."""
     if response.status in (401, 403):
-        msg = "Invalid credentials"
+        msg = f"Invalid credentials at {endpoint} (HTTP {response.status})"
         raise IntegrationBlueprintApiClientAuthenticationError(
             msg,
         )
@@ -66,22 +66,21 @@ class IntegrationBlueprintApiClient:
             # Fallback to a sensible default if no URL provided
             url = "http://example.com/data.xml"
 
+        parsed_url = urlsplit(url)
+        endpoint = f"{parsed_url.hostname}{parsed_url.path}"
         try:
-            async with async_timeout.timeout(15):
-                # Only include auth if both username and password were provided
-                auth = None
-                if self._username and self._password:
-                    auth = aiohttp.BasicAuth(self._username, self._password)
-
-                response = await self._session.request(
+            auth = None
+            if self._username and self._password:
+                auth = aiohttp.BasicAuth(self._username, self._password)
+            async with (
+                async_timeout.timeout(15),
+                self._session.request(
                     method="GET",
                     url=url,
                     auth=auth,
-                )
-
-                # If the response indicates auth problems, raise immediately
-                if response.status in (401, 403):
-                    _verify_response_or_raise(response)
+                ) as response,
+            ):
+                _verify_response_or_raise(response, endpoint)
 
                 # Helper: parse XML into ParsedData
                 def _parse_xml(text_to_parse: str) -> ParsedData:
@@ -231,7 +230,6 @@ class IntegrationBlueprintApiClient:
                         parsed_local["alarms"] = unique_alarm_ids(alarms)
                     return parsed_local
 
-                _verify_response_or_raise(response)
                 text = await response.text()
                 parsed = _parse_xml(text)
                 LOGGER.debug(
@@ -245,12 +243,17 @@ class IntegrationBlueprintApiClient:
         except IntegrationBlueprintApiClientAuthenticationError:
             raise
         except TimeoutError as exception:
-            msg = f"Timeout error fetching information - {exception}"
+            msg = f"Timeout fetching information from {endpoint}"
             raise IntegrationBlueprintApiClientCommunicationError(
                 msg,
             ) from exception
         except (aiohttp.ClientError, socket.gaierror) as exception:
-            msg = f"Error fetching information - {exception}"
+            msg = (
+                f"Error fetching information from {endpoint}: "
+                f"{type(exception).__name__}"
+            )
+            if isinstance(exception, aiohttp.ClientResponseError):
+                msg += f" (HTTP {exception.status})"
             raise IntegrationBlueprintApiClientCommunicationError(
                 msg,
             ) from exception

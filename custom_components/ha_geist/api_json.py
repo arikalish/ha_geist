@@ -182,7 +182,7 @@ class GeistJsonApiClient:
         if self._system_info is None:
             try:
                 system_response = await self._async_send("/api/sys", None)
-                self._check_response(system_response)
+                self._check_response(system_response, "/api/sys")
                 system_data = system_response.get("data")
                 if not isinstance(system_data, Mapping):
                     _raise_error(
@@ -387,6 +387,8 @@ class GeistJsonApiClient:
 
     async def _async_login(self) -> None:
         """Acquire a token using the device's login endpoint."""
+        self._token = None
+        self._can_control = False
         if not self._username or not self._password:
             _raise_error(
                 IntegrationBlueprintApiClientAuthenticationError,
@@ -401,7 +403,7 @@ class GeistJsonApiClient:
                 "data": {"password": self._password},
             },
         )
-        self._check_response(response)
+        self._check_response(response, "/api/auth")
         data = response.get("data")
         if not isinstance(data, Mapping):
             _raise_error(
@@ -426,18 +428,9 @@ class GeistJsonApiClient:
         data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Make an authenticated API call, retrying once after session expiry."""
-        if self._token is None:
-            await self._async_login()
-        response = await self._async_send(
-            path,
-            {
-                "token": self._token,
-                "cmd": command,
-                **({"data": data} if data is not None else {}),
-            },
-        )
-        if _ret_code(response) == _SESSION_EXPIRED:
-            await self._async_login()
+        try:
+            if self._token is None:
+                await self._async_login()
             response = await self._async_send(
                 path,
                 {
@@ -446,8 +439,29 @@ class GeistJsonApiClient:
                     **({"data": data} if data is not None else {}),
                 },
             )
-        self._check_response(response)
+            if _ret_code(response) == _SESSION_EXPIRED:
+                await self._async_login()
+                response = await self._async_send(
+                    path,
+                    {
+                        "token": self._token,
+                        "cmd": command,
+                        **({"data": data} if data is not None else {}),
+                    },
+                )
+            self._check_response(response, path)
+        except IntegrationBlueprintApiClientAuthenticationError:
+            self._token = None
+            self._can_control = False
+            raise
         return response
+
+    def _endpoint(self, path: str) -> str:
+        """Identify a request without exposing URL credentials or login usernames."""
+        host = urlsplit(self._base_url).hostname
+        if path.startswith("/api/auth/"):
+            path = "/api/auth"
+        return f"{host}{path}"
 
     async def _async_send(
         self, path: str, payload: dict[str, Any] | None
@@ -465,7 +479,8 @@ class GeistJsonApiClient:
                 if response.status in (401, 403):
                     _raise_error(
                         IntegrationBlueprintApiClientAuthenticationError,
-                        "Invalid credentials",
+                        f"Authentication rejected at {self._endpoint(path)} "
+                        f"(HTTP {response.status})",
                     )
                 response.raise_for_status()
                 try:
@@ -479,13 +494,19 @@ class GeistJsonApiClient:
         except TimeoutError as exception:
             _raise_error(
                 IntegrationBlueprintApiClientCommunicationError,
-                "Timeout communicating with the device",
+                f"Timeout communicating with {self._endpoint(path)}",
                 exception,
             )
         except (aiohttp.ClientError, socket.gaierror) as exception:
             _raise_error(
                 IntegrationBlueprintApiClientCommunicationError,
-                f"Error communicating with the device: {exception}",
+                f"Error communicating with {self._endpoint(path)}: "
+                f"{type(exception).__name__}"
+                + (
+                    f" (HTTP {exception.status})"
+                    if isinstance(exception, aiohttp.ClientResponseError)
+                    else ""
+                ),
                 exception,
             )
 
@@ -496,8 +517,7 @@ class GeistJsonApiClient:
             )
         return result
 
-    @staticmethod
-    def _check_response(response: dict[str, Any]) -> None:
+    def _check_response(self, response: dict[str, Any], path: str) -> None:
         """Raise an explicit error when the API reports a failed command."""
         code = _ret_code(response)
         if code == _SUCCESS:
@@ -505,7 +525,8 @@ class GeistJsonApiClient:
         if code in _AUTH_ERROR_CODES:
             _raise_error(
                 IntegrationBlueprintApiClientAuthenticationError,
-                "The device rejected the authentication or permission request",
+                "The device rejected the authentication or permission request "
+                f"at {self._endpoint(path)} (API result {code})",
             )
         _raise_error(
             IntegrationBlueprintApiClientError,

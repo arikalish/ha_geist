@@ -24,6 +24,12 @@ the device state afterward. Data is polled every 30 seconds. Debug logs summariz
 the host, friendly name and JSON device, measurement, relay and alarm counts
 without logging credentials.
 
+After a device has connected successfully, temporary connection or authentication
+failures make its entities unavailable but polling continues automatically for
+both XML and JSON devices. Rejected JSON sessions are discarded so a later poll
+can log in again. Invalid credentials still prevent initial setup; if credentials
+change afterward, reconfigure the entry to restore access.
+
 Configured alarms are exposed as read-only sensors. Their names include reported
 thresholds.
 XML and JSON alarm sensors are added and removed as device configuration changes.
