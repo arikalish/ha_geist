@@ -124,6 +124,8 @@ protection must allow the GitHub Actions token.
 
 ### Unreleased
 
+### 0.1.2
+
 - Automatically create patch versions and GitHub releases on PR merges, moving
   README Unreleased notes into the released version.
 - Run automated tests and build installable integration ZIPs in GitHub Actions.
