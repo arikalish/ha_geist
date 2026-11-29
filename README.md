@@ -126,6 +126,16 @@ protection must allow the GitHub Actions token.
 
 - Resolve repository-wide lint errors and harden XML parsing against entities.
 
+### 0.1.4
+
+- No changelog entries were provided.
+
+### 0.1.3
+
+- No changelog entries were provided.
+
+### 0.1.2
+
 - Automatically create patch versions and GitHub releases on PR merges, moving
   README Unreleased notes into the released version.
 - Run automated tests and build installable integration ZIPs in GitHub Actions.
