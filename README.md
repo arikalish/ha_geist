@@ -124,6 +124,10 @@ protection must allow the GitHub Actions token.
 
 ### Unreleased
 
+### 0.1.3
+
+- No changelog entries were provided.
+
 ### 0.1.2
 
 - Automatically create patch versions and GitHub releases on PR merges, moving
