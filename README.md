@@ -100,7 +100,33 @@ Module | Purpose
 3. The coordinator polls the client; every entity reads its value from the coordinator's data.
 4. The platforms create entities from the first refresh. JSON alarm sensors and buttons are added or removed as alarms change on the device.
 
+## Builds and releases
+
+Pull requests and pushes to `main` run the Python tests in GitHub Actions and
+build an integration ZIP available in the workflow artifacts. Existing workflows
+also check lint, formatting, and Home Assistant/HACS metadata.
+
+Each PR merged into `main` queues a patch release, unless its title contains
+`[skip release]` (case-insensitive). Add release-note bullets under **Unreleased**
+below as part of each PR. The release workflow bumps the manifest version, moves
+those notes under the new version heading, and commits and tags the changes.
+It then tests, packages, and publishes a stable GitHub Release containing the ZIP,
+the README notes, and GitHub's generated notes. An empty Unreleased section
+produces an explicit "No changelog entries were provided" note.
+
+Queued releases check out the latest `main`, so they may include later merges.
+Direct pushes and unmerged PRs do not publish releases. Rerunning a failed release
+reuses its PR-specific version/tag and resumes publication without another bump.
+The workflow requires permission to push commits and tags to `main`; branch
+protection must allow the GitHub Actions token.
+
 ## Changelog
+
+### Unreleased
+
+- Automatically create patch versions and GitHub releases on PR merges, moving
+  README Unreleased notes into the released version.
+- Run automated tests and build installable integration ZIPs in GitHub Actions.
 
 ### 0.1.1
 
